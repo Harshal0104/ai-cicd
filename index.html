@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CI/CD Pipeline + AI Agent</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Courier New', monospace; background: #0d1117; color: #c9d1d9; min-height: 100vh; }
+
+  /* ── Layout ── */
+  .app { display: grid; grid-template-columns: 220px 1fr 340px; grid-template-rows: 56px 1fr; height: 100vh; }
+  .topbar { grid-column: 1 / -1; background: #161b22; border-bottom: 1px solid #30363d; display: flex; align-items: center; padding: 0 20px; gap: 16px; }
+  .sidebar { background: #161b22; border-right: 1px solid #30363d; padding: 16px 0; overflow-y: auto; }
+  .main { overflow-y: auto; padding: 20px; background: #0d1117; }
+  .ai-panel { background: #161b22; border-left: 1px solid #30363d; display: flex; flex-direction: column; }
+
+  /* ── Topbar ── */
+  .logo { font-size: 15px; font-weight: 700; color: #58a6ff; letter-spacing: 1px; }
+  .logo span { color: #3fb950; }
+  .branch-badge { background: #21262d; border: 1px solid #30363d; border-radius: 20px; padding: 3px 10px; font-size: 11px; color: #8b949e; }
+  .run-btn { margin-left: auto; background: #238636; border: none; color: #fff; padding: 6px 16px; border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 700; letter-spacing: 0.5px; transition: background 0.2s; }
+  .run-btn:hover { background: #2ea043; }
+  .run-btn:disabled { background: #21262d; color: #484f58; cursor: default; }
+
+  /* ── Sidebar ── */
+  .sidebar-section { padding: 8px 16px 4px; font-size: 10px; color: #484f58; letter-spacing: 1.5px; text-transform: uppercase; }
+  .sidebar-item { display: flex; align-items: center; gap: 10px; padding: 6px 16px; cursor: pointer; font-size: 12px; color: #8b949e; transition: background 0.15s; }
+  .sidebar-item:hover { background: #21262d; color: #c9d1d9; }
+  .sidebar-item.active { background: #21262d; color: #58a6ff; border-right: 2px solid #58a6ff; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .dot-green { background: #3fb950; box-shadow: 0 0 6px #3fb950; }
+  .dot-red { background: #f85149; box-shadow: 0 0 6px #f85149; }
+  .dot-yellow { background: #d29922; box-shadow: 0 0 6px #d29922; }
+  .dot-gray { background: #484f58; }
+  .dot-blue { background: #58a6ff; box-shadow: 0 0 6px #58a6ff; }
+
+  /* ── Pipeline stages ── */
+  .pipeline-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+  .pipeline-header h2 { font-size: 14px; color: #e6edf3; }
+  .commit-info { font-size: 11px; color: #8b949e; }
+  .commit-info code { background: #21262d; padding: 2px 6px; border-radius: 4px; color: #79c0ff; font-size: 10px; }
+
+  .stages { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 24px; }
+  .stage-card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 14px; position: relative; transition: border-color 0.2s; }
+  .stage-card.running { border-color: #58a6ff; }
+  .stage-card.success { border-color: #3fb950; }
+  .stage-card.failed { border-color: #f85149; }
+  .stage-card.pending { opacity: 0.5; }
+  .stage-name { font-size: 10px; color: #8b949e; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px; }
+  .stage-status { font-size: 12px; font-weight: 700; }
+  .stage-status.success { color: #3fb950; }
+  .stage-status.failed { color: #f85149; }
+  .stage-status.running { color: #58a6ff; }
+  .stage-status.pending { color: #484f58; }
+  .stage-time { font-size: 10px; color: #484f58; margin-top: 4px; }
+  .stage-icon { font-size: 20px; margin-bottom: 6px; }
+
+  /* progress bar */
+  .progress-bar { height: 3px; background: #21262d; border-radius: 2px; margin-top: 8px; overflow: hidden; }
+  .progress-fill { height: 100%; border-radius: 2px; transition: width 1s linear; }
+  .fill-blue { background: #58a6ff; }
+  .fill-green { background: #3fb950; }
+  .fill-red { background: #f85149; }
+
+  /* ── Logs ── */
+  .logs-panel { background: #0d1117; border: 1px solid #30363d; border-radius: 8px; padding: 16px; font-size: 11px; line-height: 1.7; max-height: 260px; overflow-y: auto; }
+  .logs-panel::-webkit-scrollbar { width: 4px; }
+  .logs-panel::-webkit-scrollbar-thumb { background: #30363d; border-radius: 2px; }
+  .log-line { display: flex; gap: 12px; }
+  .log-time { color: #484f58; flex-shrink: 0; width: 60px; }
+  .log-msg { }
+  .log-ok { color: #3fb950; }
+  .log-warn { color: #d29922; }
+  .log-err { color: #f85149; }
+  .log-info { color: #79c0ff; }
+  .log-dim { color: #484f58; }
+  .section-label { font-size: 11px; color: #8b949e; margin: 16px 0 8px; text-transform: uppercase; letter-spacing: 1px; }
+
+  /* ── Metrics ── */
+  .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 24px; }
+  .metric { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 12px; }
+  .metric-label { font-size: 10px; color: #484f58; text-transform: uppercase; letter-spacing: 1px; }
+  .metric-value { font-size: 22px; font-weight: 700; color: #e6edf3; margin-top: 2px; }
+  .metric-sub { font-size: 10px; color: #8b949e; margin-top: 2px; }
+
+  /* ── AI Panel ── */
+  .ai-header { padding: 14px 16px; border-bottom: 1px solid #30363d; display: flex; align-items: center; gap: 10px; }
+  .ai-title { font-size: 13px; font-weight: 700; color: #e6edf3; }
+  .ai-badge { background: #1f3a5f; border: 1px solid #388bfd; border-radius: 20px; padding: 2px 8px; font-size: 10px; color: #79c0ff; letter-spacing: 0.5px; }
+  .ai-badge.thinking { background: #2d1a0e; border-color: #d29922; color: #e3b341; animation: pulse 1.5s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.5} }
+
+  .ai-messages { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .ai-messages::-webkit-scrollbar { width: 4px; }
+  .ai-messages::-webkit-scrollbar-thumb { background: #30363d; border-radius: 2px; }
+
+  .msg { max-width: 100%; }
+  .msg-system { background: #1c2128; border: 1px solid #30363d; border-radius: 8px; padding: 10px 12px; font-size: 11px; color: #8b949e; }
+  .msg-user { background: #1f3a5f; border: 1px solid #388bfd55; border-radius: 8px; padding: 10px 12px; font-size: 11px; color: #c9d1d9; margin-left: 24px; }
+  .msg-ai { background: #1a2332; border: 1px solid #3fb95055; border-radius: 8px; padding: 10px 12px; font-size: 11px; color: #c9d1d9; margin-right: 24px; }
+  .msg-label { font-size: 9px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 5px; }
+  .msg-ai .msg-label { color: #3fb950; }
+  .msg-user .msg-label { color: #58a6ff; }
+  .msg-system .msg-label { color: #484f58; }
+
+  .ai-quick { padding: 10px 12px; border-top: 1px solid #30363d; display: flex; flex-wrap: wrap; gap: 6px; }
+  .quick-btn { background: #21262d; border: 1px solid #30363d; border-radius: 20px; padding: 4px 10px; font-size: 10px; color: #8b949e; cursor: pointer; font-family: inherit; transition: all 0.15s; }
+  .quick-btn:hover { border-color: #58a6ff; color: #58a6ff; background: #1f3a5f; }
+
+  .ai-input-area { padding: 10px 12px; border-top: 1px solid #30363d; display: flex; gap: 8px; }
+  .ai-input { flex: 1; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 8px 10px; color: #c9d1d9; font-family: inherit; font-size: 11px; outline: none; resize: none; }
+  .ai-input:focus { border-color: #58a6ff; }
+  .ai-send { background: #238636; border: none; border-radius: 6px; color: #fff; padding: 8px 12px; cursor: pointer; font-family: inherit; font-size: 11px; font-weight: 700; transition: background 0.15s; }
+  .ai-send:hover { background: #2ea043; }
+  .ai-send:disabled { background: #21262d; color: #484f58; cursor: default; }
+
+  /* spinner */
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .spinner { width: 10px; height: 10px; border: 2px solid #30363d; border-top-color: #58a6ff; border-radius: 50%; animation: spin 0.6s linear infinite; display: inline-block; }
+  @keyframes blink { 0%,100%{opacity:1}50%{opacity:0} }
+  .cursor { animation: blink 1s infinite; }
+
+  /* running anim */
+  @keyframes run-pulse { 0%,100%{opacity:1}50%{opacity:0.4} }
+  .running-anim { animation: run-pulse 1.2s infinite; }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- Topbar -->
+  <header class="topbar">
+    <div class="logo">CI<span>/CD</span></div>
+    <span class="branch-badge">⎇ main → production</span>
+    <span style="font-size:11px;color:#8b949e;" id="run-id">Run #247</span>
+    <button class="run-btn" id="run-btn" onclick="startPipeline()">▶ Run Pipeline</button>
+  </header>
+
+  <!-- Sidebar -->
+  <nav class="sidebar">
+    <div class="sidebar-section">Pipelines</div>
+    <div class="sidebar-item active"><span class="dot dot-green"></span>main</div>
+    <div class="sidebar-item"><span class="dot dot-yellow"></span>feat/auth</div>
+    <div class="sidebar-item"><span class="dot dot-red"></span>feat/payments</div>
+    <div class="sidebar-item"><span class="dot dot-gray"></span>chore/deps</div>
+
+    <div class="sidebar-section" style="margin-top:12px;">History</div>
+    <div class="sidebar-item"><span class="dot dot-green"></span>#246 — 3m ago</div>
+    <div class="sidebar-item"><span class="dot dot-green"></span>#245 — 1h ago</div>
+    <div class="sidebar-item"><span class="dot dot-red"></span>#244 — 2h ago</div>
+    <div class="sidebar-item"><span class="dot dot-green"></span>#243 — 5h ago</div>
+    <div class="sidebar-item"><span class="dot dot-green"></span>#242 — 8h ago</div>
+
+    <div class="sidebar-section" style="margin-top:12px;">Settings</div>
+    <div class="sidebar-item"><span class="dot dot-gray"></span>Secrets</div>
+    <div class="sidebar-item"><span class="dot dot-gray"></span>Environments</div>
+    <div class="sidebar-item"><span class="dot dot-gray"></span>Notifications</div>
+  </nav>
+
+  <!-- Main content -->
+  <main class="main">
+    <div class="pipeline-header">
+      <h2>Pipeline #247</h2>
+      <div class="commit-info">
+        <code id="commit-hash">a3f9c12</code>
+        &nbsp;feat: add user auth middleware &nbsp;·&nbsp; alice@dev.io
+      </div>
+    </div>
+
+    <!-- Metrics -->
+    <div class="metrics">
+      <div class="metric">
+        <div class="metric-label">Success Rate</div>
+        <div class="metric-value" id="m-rate">94%</div>
+        <div class="metric-sub">last 30 days</div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">Avg Duration</div>
+        <div class="metric-value" id="m-dur">4m 12s</div>
+        <div class="metric-sub">↓ 8% vs last week</div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">Tests</div>
+        <div class="metric-value" id="m-tests">—</div>
+        <div class="metric-sub" id="m-tests-sub">waiting…</div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">Coverage</div>
+        <div class="metric-value" id="m-cov">—</div>
+        <div class="metric-sub" id="m-cov-sub">waiting…</div>
+      </div>
+    </div>
+
+    <!-- Stage cards -->
+    <div class="stages" id="stages">
+      <!-- rendered by JS -->
+    </div>
+
+    <!-- Logs -->
+    <div class="section-label">Build Logs</div>
+    <div class="logs-panel" id="logs">
+      <div class="log-line"><span class="log-time">--:--:--</span><span class="log-dim">Waiting for pipeline to start…</span></div>
+    </div>
+  </main>
+
+  <!-- AI Panel -->
+  <aside class="ai-panel">
+    <div class="ai-header">
+      <div>
+        <div class="ai-title">AI DevOps Agent</div>
+        <div style="font-size:10px;color:#484f58;margin-top:2px;">Powered by Claude</div>
+      </div>
+      <span class="ai-badge" id="ai-badge">READY</span>
+    </div>
+
+    <div class="ai-messages" id="ai-messages">
+      <div class="msg msg-system">
+        <div class="msg-label">System</div>
+        Hello! I'm your AI DevOps agent. I can analyze your pipeline, explain failures, suggest fixes, and answer questions about your CI/CD setup.
+      </div>
+    </div>
+
+    <div class="ai-quick" id="quick-btns">
+      <button class="quick-btn" onclick="quickAsk('Explain the current pipeline stages')">📋 Explain stages</button>
+      <button class="quick-btn" onclick="quickAsk('What are common causes of test failures in Node.js CI?')">🔍 Test failures</button>
+      <button class="quick-btn" onclick="quickAsk('How can I speed up Docker builds in CI?')">⚡ Speed up builds</button>
+      <button class="quick-btn" onclick="quickAsk('Best practices for secrets management in CI/CD?')">🔒 Secrets mgmt</button>
+    </div>
+
+    <div class="ai-input-area">
+      <textarea class="ai-input" id="ai-input" rows="2" placeholder="Ask the AI agent anything about your pipeline…" onkeydown="handleKey(event)"></textarea>
+      <button class="ai-send" id="ai-send" onclick="sendMessage()">Send</button>
+    </div>
+  </aside>
+
+</div>
+
+<script>
+const STAGES_CONFIG = [
+  { id:'checkout',  name:'Checkout',  icon:'📦', dur:800,  logs:['Cloning repository…','Checked out commit a3f9c12','Restored cache (node_modules)'] },
+  { id:'install',   name:'Install',   icon:'📥', dur:2500, logs:['npm ci --prefer-offline','Added 847 packages','Audit: 0 vulnerabilities'] },
+  { id:'test',      name:'Test',      icon:'🧪', dur:3500, logs:['Jest v29 — running 142 tests','✓ 138 passed  ✗ 4 failed','Coverage: 82.4%'] },
+  { id:'build',     name:'Build',     icon:'🏗️', dur:2000, logs:['webpack --mode production','Bundle size: 412 KB','Build complete in 18.4s'] },
+  { id:'deploy',    name:'Deploy',    icon:'🚀', dur:2200, logs:['Pushing image to ECR…','Rolling update: 3/3 pods','Health check passed ✓'] },
+];
+
+let running = false;
+let pipelineState = STAGES_CONFIG.map(s => ({ ...s, status:'pending', progress:0 }));
+
+function renderStages() {
+  const el = document.getElementById('stages');
+  el.innerHTML = pipelineState.map(s => {
+    const colorClass = { success:'fill-green', running:'fill-blue', failed:'fill-red', pending:'' }[s.status] || '';
+    return `
+    <div class="stage-card ${s.status}">
+      <div class="stage-icon">${s.icon}</div>
+      <div class="stage-name">${s.name}</div>
+      <div class="stage-status ${s.status} ${s.status==='running'?'running-anim':''}">
+        ${{ success:'✓ Success', running:'● Running', failed:'✗ Failed', pending:'○ Pending' }[s.status]}
+      </div>
+      ${s.elapsed ? `<div class="stage-time">${s.elapsed}</div>` : ''}
+      <div class="progress-bar"><div class="progress-fill ${colorClass}" style="width:${s.progress}%"></div></div>
+    </div>`;
+  }).join('');
+}
+
+function addLog(msg, cls='') {
+  const el = document.getElementById('logs');
+  const now = new Date();
+  const t = now.toTimeString().slice(0,8);
+  el.innerHTML += `<div class="log-line"><span class="log-time">${t}</span><span class="${cls}">${msg}</span></div>`;
+  el.scrollTop = el.scrollHeight;
+}
+
+async function startPipeline() {
+  if (running) return;
+  running = true;
+  document.getElementById('run-btn').disabled = true;
+  document.getElementById('logs').innerHTML = '';
+
+  // reset
+  pipelineState = STAGES_CONFIG.map(s => ({ ...s, status:'pending', progress:0 }));
+  renderStages();
+  document.getElementById('m-tests').textContent = '—';
+  document.getElementById('m-cov').textContent = '—';
+
+  addLog('Pipeline triggered by push to main', 'log-info');
+  addLog('Allocating runner (ubuntu-22.04)…');
+
+  for (let i = 0; i < pipelineState.length; i++) {
+    const stage = pipelineState[i];
+    stage.status = 'running';
+    stage.progress = 0;
+    renderStages();
+
+    addLog(`--- Stage: ${stage.name.toUpperCase()} ---`, 'log-info');
+
+    // animate progress
+    const steps = 20;
+    const stepTime = stage.dur / steps;
+    for (let p = 1; p <= steps; p++) {
+      await sleep(stepTime);
+      stage.progress = Math.round((p / steps) * 100);
+      renderStages();
+    }
+
+    // log lines
+    for (const log of stage.logs) {
+      const cls = log.startsWith('✓') || log.includes('passed') || log.includes('✓') ? 'log-ok'
+                : log.startsWith('✗') || log.includes('failed') ? 'log-warn'
+                : '';
+      addLog(log, cls);
+      await sleep(120);
+    }
+
+    // simulate test failure on 'test' stage 30% chance
+    const failed = stage.id === 'test' && Math.random() < 0.3;
+    stage.status = failed ? 'failed' : 'success';
+    stage.elapsed = (stage.dur / 1000).toFixed(1) + 's';
+
+    if (stage.id === 'test') {
+      const tests = failed ? '138 / 142' : '142 / 142';
+      const cov = failed ? '78%' : '82%';
+      document.getElementById('m-tests').textContent = tests;
+      document.getElementById('m-tests-sub').textContent = failed ? '4 failing' : 'all passing';
+      document.getElementById('m-cov').textContent = cov;
+      document.getElementById('m-cov-sub').textContent = 'line coverage';
+    }
+
+    renderStages();
+
+    if (failed) {
+      addLog(`Stage "${stage.name}" FAILED`, 'log-err');
+      addLog('Pipeline halted. Fix errors and re-run.', 'log-err');
+      // auto-trigger AI analysis
+      await sleep(600);
+      autoAnalyzeFailure(stage.name);
+      break;
+    }
+
+    await sleep(200);
+  }
+
+  running = false;
+  document.getElementById('run-btn').disabled = false;
+  if (pipelineState.every(s => s.status === 'success')) {
+    addLog('🎉 Pipeline completed successfully!', 'log-ok');
+    setTimeout(() => autoComment(), 800);
+  }
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+// ── AI Agent ──
+
+let messages = [];
+let aiThinking = false;
+
+function addAiMessage(role, text) {
+  const el = document.getElementById('ai-messages');
+  const div = document.createElement('div');
+  div.className = `msg msg-${role}`;
+  div.innerHTML = `<div class="msg-label">${role === 'ai' ? '🤖 AI Agent' : '👤 You'}</div><div class="msg-body"></div>`;
+  el.appendChild(div);
+  el.scrollTop = el.scrollHeight;
+  return div.querySelector('.msg-body');
+}
+
+function setBadge(state) {
+  const b = document.getElementById('ai-badge');
+  b.textContent = state;
+  b.className = 'ai-badge' + (state === 'THINKING' ? ' thinking' : '');
+}
+
+async function sendToAI(userText) {
+  if (aiThinking) return;
+  aiThinking = true;
+  setBadge('THINKING');
+  document.getElementById('ai-send').disabled = true;
+
+  // add user bubble
+  addAiMessage('user', userText);
+
+  // build context about pipeline
+  const pipelineContext = pipelineState.map(s =>
+    `- ${s.name}: ${s.status}${s.elapsed ? ` (${s.elapsed})` : ''}`
+  ).join('\n');
+
+  const systemPrompt = `You are an expert DevOps AI agent embedded in a CI/CD dashboard.
+Current pipeline state:
+${pipelineContext}
+
+You help developers understand pipeline failures, optimize builds, and follow best practices.
+Keep responses concise (2-4 sentences), practical, and developer-friendly.
+Use emoji sparingly. Format code in backticks.`;
+
+  messages.push({ role: 'user', content: userText });
+
+  const bodyEl = addAiMessage('ai', '');
+  bodyEl.innerHTML = '<span class="spinner"></span>';
+
+  try {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-20250514',
+        max_tokens: 1000,
+        system: systemPrompt,
+        messages: messages,
+      })
+    });
+
+    const data = await res.json();
+    const reply = data.content?.map(c => c.text || '').join('') || 'No response from API.';
+    messages.push({ role: 'assistant', content: reply });
+
+    // stream-style reveal
+    bodyEl.innerHTML = '';
+    let i = 0;
+    const interval = setInterval(() => {
+      if (i >= reply.length) { clearInterval(interval); return; }
+      bodyEl.textContent += reply[i++];
+      document.getElementById('ai-messages').scrollTop = 99999;
+    }, 12);
+
+  } catch(e) {
+    bodyEl.innerHTML = `<span style="color:#f85149">API error: ${e.message}. Make sure you're running this from claude.ai as an artifact.</span>`;
+  }
+
+  aiThinking = false;
+  setBadge('READY');
+  document.getElementById('ai-send').disabled = false;
+}
+
+function sendMessage() {
+  const input = document.getElementById('ai-input');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  sendToAI(text);
+}
+
+function quickAsk(text) {
+  sendToAI(text);
+}
+
+function handleKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+}
+
+function autoAnalyzeFailure(stageName) {
+  const failed = pipelineState.find(s => s.status === 'failed');
+  const logs = failed?.logs?.join(', ') || '';
+  sendToAI(`The ${stageName} stage just failed in my pipeline. Logs: "${logs}". What's likely wrong and how do I fix it?`);
+}
+
+function autoComment() {
+  sendToAI('Pipeline just completed successfully! Give me a quick summary and one tip to further improve it.');
+}
+
+// Init
+renderStages();
+</script>
+</body>
+</html>

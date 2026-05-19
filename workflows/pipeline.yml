@@ -1,0 +1,157 @@
+name: CI/CD Pipeline with AI Agent
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  NODE_VERSION: '20'
+  DOCKER_IMAGE: myapp
+  ECR_REGISTRY: 123456789.dkr.ecr.us-east-1.amazonaws.com
+
+jobs:
+  # ── Stage 1: Checkout & Install ──────────────────────────────────
+  checkout-install:
+    name: Checkout & Install
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline
+
+      - name: Cache node_modules
+        uses: actions/cache@v3
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+
+  # ── Stage 2: Test ────────────────────────────────────────────────
+  test:
+    name: Test
+    runs-on: ubuntu-22.04
+    needs: checkout-install
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Restore cache
+        uses: actions/cache@v3
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+
+      - name: Run tests with coverage
+        run: npx jest --coverage --ci --reporters=default --reporters=jest-junit
+        env:
+          CI: true
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v3
+        with:
+          name: coverage-report
+          path: coverage/
+
+      # ── AI Agent: Analyze test results ──
+      - name: AI Agent - Analyze Test Results
+        if: failure()
+        run: |
+          node scripts/ai-agent.js analyze-failure \
+            --stage="test" \
+            --logs="${{ steps.run-tests.outputs.logs }}"
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+  # ── Stage 3: Build ───────────────────────────────────────────────
+  build:
+    name: Build
+    runs-on: ubuntu-22.04
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push Docker image
+        run: |
+          docker build \
+            --cache-from $ECR_REGISTRY/$DOCKER_IMAGE:latest \
+            --build-arg BUILDKIT_INLINE_CACHE=1 \
+            -t $ECR_REGISTRY/$DOCKER_IMAGE:${{ github.sha }} \
+            -t $ECR_REGISTRY/$DOCKER_IMAGE:latest .
+          docker push $ECR_REGISTRY/$DOCKER_IMAGE:${{ github.sha }}
+          docker push $ECR_REGISTRY/$DOCKER_IMAGE:latest
+
+  # ── Stage 4: Deploy ──────────────────────────────────────────────
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-22.04
+    needs: build
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy to ECS
+        run: |
+          aws ecs update-service \
+            --cluster production \
+            --service myapp-service \
+            --force-new-deployment \
+            --region us-east-1
+
+      - name: Wait for deployment
+        run: |
+          aws ecs wait services-stable \
+            --cluster production \
+            --services myapp-service \
+            --region us-east-1
+
+      - name: Health check
+        run: |
+          curl -f https://myapp.example.com/health || exit 1
+
+      # ── AI Agent: Post-deploy summary ──
+      - name: AI Agent - Deployment Summary
+        run: |
+          node scripts/ai-agent.js summarize-deploy \
+            --commit="${{ github.sha }}" \
+            --env="production"
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+  # ── Stage 5: Notify ──────────────────────────────────────────────
+  notify:
+    name: Notify
+    runs-on: ubuntu-22.04
+    needs: [test, build, deploy]
+    if: always()
+    steps:
+      - name: AI Agent - Slack Notification
+        run: |
+          node scripts/ai-agent.js notify \
+            --channel="#deployments" \
+            --status="${{ job.status }}"
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
